@@ -105,7 +105,7 @@ public class OpenXRayActivity extends SDLActivity {
             String argsStr = intent.getStringExtra("extra_args");
             if (argsStr != null && !argsStr.trim().isEmpty()) {
                 java.util.List<String> list = new java.util.ArrayList<>();
-                java.util.regex.Matcher m = java.util.regex.Pattern.compile("([^\"\\s]+|\"[^\"]*\")").matcher(argsStr.trim());
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("([^\\\"\\s]+|\\\"[^\\\"]*\\\")").matcher(argsStr.trim());
                 while (m.find()) {
                     String match = m.group(1);
                     if (match.startsWith("\"") && match.endsWith("\"") && match.length() >= 2) {
@@ -121,8 +121,6 @@ public class OpenXRayActivity extends SDLActivity {
         return new String[] {
             "-soc",
             "-rgl",
-            // There is no logo.bmp next to fsgame.ltx on Android, so ShowSplash()
-            // would only log "Couldn't create surface from image" and exit again.
             "-nosplash",
             "-force_flushlog"
         };
@@ -143,14 +141,22 @@ public class OpenXRayActivity extends SDLActivity {
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN | android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         Intent intent = getIntent();
-        String path = (intent != null && intent.hasExtra("extra_game_path")) 
-            ? intent.getStringExtra("extra_game_path") 
+        String path = (intent != null && intent.hasExtra("extra_game_path"))
+            ? intent.getStringExtra("extra_game_path")
             : null;
+
         AppLog.init(this, path);
+
+        // TEMPORARY AUDIO DIAGNOSTIC
+        try {
+            android.system.Os.setenv("ALSOFT_DRIVERS", "null", true);
+            AppLog.i("Audio", "OpenAL null driver enabled");
+        } catch (Exception e) {
+            AppLog.e("Audio", "Failed to set OpenAL driver: " + e.getMessage(), e);
+        }
+
         AppLog.i("Activity", "OpenXRayActivity onCreate started");
-        // From here on the process is expected to die abnormally sometimes.
-        // The marker is only removed in onDestroy, so whatever survives until
-        // the next launcher start is what CrashReporter treats as a crash.
+
         CrashReporter.markGameStarted(this, path);
 
         String[] args = getArguments();
@@ -189,6 +195,7 @@ public class OpenXRayActivity extends SDLActivity {
             "/system/lib64/egl",
             "/vendor/lib64/egl"
         };
+
         for (String dir : systemDirs) {
             File f = new File(dir, libName);
             if (f.exists()) {
@@ -196,13 +203,12 @@ public class OpenXRayActivity extends SDLActivity {
                 return f.getAbsolutePath();
             }
         }
+
         return null;
     }
 
     private void configureRenderBackend(String backend) {
         if ("angle_vulkan".equalsIgnoreCase(backend) || "angle_gles".equalsIgnoreCase(backend)) {
-            // NOTE: valid ANGLE_DEFAULT_PLATFORM values are vulkan/gl/d3d11/metal/null.
-            // On Android, "gl" selects the native OpenGL ES backend (EGL_PLATFORM_ANGLE_TYPE_OPENGLES_ANGLE).
             String platform = "angle_vulkan".equalsIgnoreCase(backend) ? "vulkan" : "gl";
             AppLog.i("RenderBackend", ">>> Configuring ANGLE (" + platform + " backend) <<<");
 
@@ -219,7 +225,7 @@ public class OpenXRayActivity extends SDLActivity {
                     AppLog.e("RenderBackend", "Failed to set environment variables for ANGLE: " + e.getMessage(), e);
                 }
             } else {
-                AppLog.e("RenderBackend", "ANGLE libraries (libEGL_angle.so / libGLESv2_angle.so) not found in APK or system! Falling back to Native OpenGLES.");
+                AppLog.e("RenderBackend", "ANGLE libraries not found. Falling back to Native OpenGLES.");
                 runOnUiThread(() -> Toast.makeText(this, "ANGLE libraries not found in APK. Using Native OpenGLES.", Toast.LENGTH_LONG).show());
                 try {
                     android.system.Os.unsetenv("SDL_VIDEO_EGL_DRIVER");
@@ -274,6 +280,7 @@ public class OpenXRayActivity extends SDLActivity {
                 | View.SYSTEM_UI_FLAG_FULLSCREEN
             );
         }
+
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
         setWindowStyle(true);
@@ -289,8 +296,6 @@ public class OpenXRayActivity extends SDLActivity {
     protected void onDestroy() {
         AppLog.i("Activity", "OpenXRayActivity onDestroy");
         super.onDestroy();
-        // A clean teardown: drop the crash marker so the next launcher start
-        // does not offer to report a non-crash.
         CrashReporter.markGameStoppedCleanly(this);
         AppLog.close();
     }
@@ -311,7 +316,6 @@ public class OpenXRayActivity extends SDLActivity {
                 AppLog.i("Permissions", "MANAGE_EXTERNAL_STORAGE is granted.");
             }
         } else {
-            // Android 7.0 (API 24) to Android 10
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
                     != PackageManager.PERMISSION_GRANTED) {
                 AppLog.w("Permissions", "Requesting READ/WRITE_EXTERNAL_STORAGE permissions...");
@@ -323,19 +327,13 @@ public class OpenXRayActivity extends SDLActivity {
                 AppLog.i("Permissions", "WRITE_EXTERNAL_STORAGE is granted.");
             }
         }
-    }
-
-    @Override
+    }    @Override
     protected boolean isNativeStartReady() {
         synchronized (mInitLock) {
             return mGameDataReady;
         }
     }
 
-    // Runs the first-run setup (asset extraction etc.) off the main thread so
-    // the UI stays responsive. On OEM ROMs with aggressive watchdog/ANR
-    // monitoring (e.g. MIUI) blocking the main thread for several seconds in
-    // onCreate() was reported as a hang and the app got killed.
     private void startGameDirectoriesAsync() {
         synchronized (mInitLock) {
             if (mInitStarted) {
@@ -343,8 +341,10 @@ public class OpenXRayActivity extends SDLActivity {
             }
             mInitStarted = true;
         }
+
         showLoadingOverlay();
         AppLog.i("Activity", "Preparing game data on background thread...");
+
         new Thread(() -> {
             try {
                 createGameDirectories();
@@ -361,6 +361,7 @@ public class OpenXRayActivity extends SDLActivity {
         if (isFinishing() || isDestroyed()) {
             return;
         }
+
         hideLoadingOverlay();
         AppLog.i("Activity", "Game data ready, starting engine.");
         SDLActivity.handleNativeState();
@@ -370,6 +371,7 @@ public class OpenXRayActivity extends SDLActivity {
         if (mLoadingOverlay != null || mLayout == null) {
             return;
         }
+
         FrameLayout overlay = new FrameLayout(this);
         overlay.setBackgroundColor(0xFF000000);
 
@@ -387,6 +389,7 @@ public class OpenXRayActivity extends SDLActivity {
         text.setText("Preparing game data...");
         text.setTextColor(0xFFFFFFFF);
         text.setTextSize(16);
+
         LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -396,9 +399,11 @@ public class OpenXRayActivity extends SDLActivity {
         overlay.addView(content, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT));
+
         mLayout.addView(overlay, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT));
+
         overlay.bringToFront();
         mLoadingOverlay = overlay;
     }
@@ -416,19 +421,21 @@ public class OpenXRayActivity extends SDLActivity {
     private void createGameDirectories() {
         try {
             Intent intent = getIntent();
-            String path = (intent != null && intent.hasExtra("extra_game_path")) 
-                ? intent.getStringExtra("extra_game_path") 
+            String path = (intent != null && intent.hasExtra("extra_game_path"))
+                ? intent.getStringExtra("extra_game_path")
                 : null;
+
             File dir = (path != null && !path.trim().isEmpty())
                 ? new File(path.trim())
                 : new File(Environment.getExternalStorageDirectory(), "OpenXRay");
 
             AppLog.i("FileSystem", "Target game directory: " + dir.getAbsolutePath());
+
             if (!dir.exists()) {
                 boolean created = dir.mkdirs();
                 AppLog.i("FileSystem", "Created target directory: " + created);
             }
-            // Game mode selected in launcher: soc / cs / cop.
+
             String gameMode = "soc";
             try {
                 Intent modeIntent = getIntent();
@@ -439,18 +446,16 @@ public class OpenXRayActivity extends SDLActivity {
                     }
                 }
             } catch (Exception ignored) {}
+
             AppLog.i("FileSystem", "Game mode for res overlay: " + gameMode);
 
-            // res/ is split per game: res/soc/* for Shadow of Chernobyl,
-            // res/cop/* for Call of Pripyat, res/cs/* for Clear Sky.
-            // Clear Sky used to share res/cop; it has its own folder now, so a
-            // fix made for one build stops leaking into the other.
             String resBase = "cop";
             if ("soc".equals(gameMode)) {
                 resBase = "soc";
             } else if ("cs".equals(gameMode)) {
                 resBase = "cs";
             }
+
             AppLog.i("FileSystem", "Res source folder: " + resBase);
 
             String[] gamedataAssets = null;
@@ -459,36 +464,33 @@ public class OpenXRayActivity extends SDLActivity {
             } catch (Exception e) {
                 AppLog.w("FileSystem", "Res folder missing in APK: " + resBase);
             }
+
             if (gamedataAssets != null && gamedataAssets.length > 0) {
                 AppLog.i("FileSystem", "Extracting assets to: " + new File(dir, "gamedata").getAbsolutePath());
                 extractAssetFolder(resBase + "/gamedata", new File(dir, "gamedata"));
-                // Engine fallback reads game_mode from openxray.ltx — keep it
-                // in sync with the selected mode (flags -soc/-cs/-cop win anyway).
-                // SoC keeps configs in gamedata/config, CS/CoP in gamedata/configs.
                 patchGameMode(dir, gameMode);
             } else {
                 AppLog.i("FileSystem", "No gamedata in APK assets, using external gamedata.");
             }
+
             File targetFsgame = new File(dir, "fsgame.ltx");
             installFsgameConfig(resBase, targetFsgame);
+
             AppLog.i("FileSystem", "Asset check finished.");
             verifyOverlayScripts(dir, gameMode, resBase);
+
         } catch (Exception e) {
             AppLog.e("FileSystem", "Error creating game directories / extracting assets: " + e.getMessage(), e);
         }
     }
 
-    // The engine mounts game archives (.db) only for the directories listed in
-    // fsgame.ltx. A stale or retail fsgame.ltx has no $arch_dir* entries, so the
-    // engine ends up with "0 archives" and exits with "Cannot find file
-    // system.ltx" while every log still looks healthy. Always install the
-    // bundled config, keeping one backup of a previously used file.
     private void installFsgameConfig(String resBase, File targetFsgame) {
         try {
             byte[] bundled;
             try (java.io.InputStream in = getAssets().open(resBase + "/fsgame.ltx")) {
                 bundled = readAll(in);
             }
+
             if (bundled == null || bundled.length == 0) {
                 AppLog.w("FileSystem", "Bundled fsgame.ltx missing for " + resBase + ", keeping the existing one.");
                 return;
@@ -500,24 +502,27 @@ public class OpenXRayActivity extends SDLActivity {
                     AppLog.i("FileSystem", "fsgame.ltx is up to date (" + bundled.length + " bytes).");
                     return;
                 }
+
                 File backup = new File(targetFsgame.getParentFile(), "fsgame.ltx.user.bak");
                 if (!backup.exists()) {
                     try (java.io.OutputStream out = new java.io.FileOutputStream(backup)) {
                         out.write(current);
                     }
-                    AppLog.i("FileSystem", "Previous fsgame.ltx (" + (current == null ? 0 : current.length)
-                            + " bytes) backed up as fsgame.ltx.user.bak");
+                    AppLog.i("FileSystem", "Previous fsgame.ltx backed up as fsgame.ltx.user.bak");
                 }
             }
 
             try (java.io.OutputStream out = new java.io.FileOutputStream(targetFsgame)) {
                 out.write(bundled);
             }
+
             String text = new String(bundled, java.nio.charset.StandardCharsets.UTF_8);
             if (!text.contains("$arch_dir$")) {
                 AppLog.w("FileSystem", "Bundled fsgame.ltx has no $arch_dir$ entry, game archives may not load.");
             }
+
             AppLog.i("FileSystem", "Installed bundled fsgame.ltx (" + bundled.length + " bytes).");
+
         } catch (Exception e) {
             AppLog.e("FileSystem", "Could not install fsgame.ltx: " + e.getMessage(), e);
         }
@@ -527,12 +532,15 @@ public class OpenXRayActivity extends SDLActivity {
         if (in == null) {
             return null;
         }
+
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int read;
+
         while ((read = in.read(buffer)) != -1) {
             out.write(buffer, 0, read);
         }
+
         return out.toByteArray();
     }
 
@@ -540,6 +548,7 @@ public class OpenXRayActivity extends SDLActivity {
         if (!file.exists()) {
             return null;
         }
+
         try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
             return readAll(in);
         } catch (Exception e) {
@@ -550,83 +559,78 @@ public class OpenXRayActivity extends SDLActivity {
     private void extractAssetFolder(String assetPath, File targetDir) {
         try {
             String[] files = getAssets().list(assetPath);
+
             if (files == null || files.length == 0) {
                 if (!targetDir.getParentFile().exists()) {
                     targetDir.getParentFile().mkdirs();
                 }
-                boolean shouldExtract = !targetDir.exists() || targetDir.length() == 0 
+
+                boolean shouldExtract = !targetDir.exists() || targetDir.length() == 0
                         || targetDir.getName().endsWith(".script")
                         || targetDir.getName().endsWith(".vs")
                         || targetDir.getName().endsWith(".ps")
                         || targetDir.getName().endsWith(".s")
                         || targetDir.getName().endsWith(".h");
+
                 if (shouldExtract) {
                     try (java.io.InputStream in = getAssets().open(assetPath);
                          java.io.OutputStream out = new java.io.FileOutputStream(targetDir)) {
+
                         byte[] buffer = new byte[8192];
                         int read;
+
                         while ((read = in.read(buffer)) != -1) {
                             out.write(buffer, 0, read);
                         }
                     }
                 }
+
             } else {
                 if (!targetDir.exists()) {
                     targetDir.mkdirs();
                 }
+
                 for (String file : files) {
                     extractAssetFolder(assetPath + "/" + file, new File(targetDir, file));
                 }
             }
+
         } catch (Exception e) {
             AppLog.e("FileSystem", "extractAssetFolder error for " + assetPath + ": " + e.getMessage(), e);
         }
     }
 
-    // Overlay scripts that must NOT exist in the game directory.
-    //
-    // Dropping one from res/<mode>/gamedata/scripts/ is not enough on its own:
-    // earlier launches already extracted it and it is still on disk, and a loose
-    // file shadows the same-named entry inside the .db archives. Without this the
-    // retired copy keeps being loaded forever, because extractAssetFolder only
-    // ever writes and never deletes.
-    //
-    // The list is deliberately not hardcoded. res/<mode>/backup/gamedata/scripts/
-    // holds both the archive of every retired file and the manifest of what to
-    // remove, so putting a file in there is the single action that retires it.
-    // That path sits outside gamedata/, which means it ships inside the APK but
-    // is never extracted to the device.
-    //
-    // Clear Sky currently retires 23 files and keeps exactly one overlay
-    // (gamedata/scripts/_g.script, the game's own file plus the device()
-    // compatibility shim). Everything the game ships is better than a copy we
-    // maintain: xrs_dyn_music.script in particular was a foreign generation of
-    // the module (music_start/fade_theme vs the game's start_theme/on_actor_update)
-    // and broke callbacks for everything that registered through it.
     private void removeRetiredOverlayScripts(File gameDir, String gameMode) {
         String[] retired = listAssets(gameMode + "/backup/gamedata/scripts");
+
         if (retired == null || retired.length == 0) {
             return;
         }
+
         File scriptsDir = new File(new File(gameDir, "gamedata"), "scripts");
+
         if (!scriptsDir.isDirectory()) {
             return;
         }
+
         for (String name : retired) {
             if (!name.endsWith(".script")) {
                 continue;
             }
+
             File f = new File(scriptsDir, name);
+
             if (!f.isFile()) {
                 continue;
             }
-            // Rename rather than unlink, so a failed boot can still be
-            // inspected and the file put back by hand.
+
             File stale = new File(scriptsDir, name + ".overlay_stale");
+
             if (stale.exists() && !stale.delete()) {
                 AppLog.w("FileSystem", "Stale copy blocks retiring " + name + ", leaving it in place.");
                 continue;
             }
+
             if (f.renameTo(stale)) {
                 AppLog.i("FileSystem", "Retired overlay script (renamed): " + name);
             } else if (f.delete()) {
@@ -646,21 +650,9 @@ public class OpenXRayActivity extends SDLActivity {
         }
     }
 
-    // Sanity-check that the OpenXRay-specific overlay scripts/configs of the
-    // selected game mode are actually on disk before starting the engine.
-    // A missing script folder (e.g. a stale manual sync) makes the engine
-    // fall back into a broken state — doors with Lua on_use silently fail,
-    // touch UI callbacks disappear, etc. So detect it and re-extract.
     private void verifyOverlayScripts(File gameDir, String gameMode, String resBase) {
-        // Runs before the presence check on every launch: a loose file on disk
-        // shadows the same-named entry inside the .db archives, so an overlay
-        // file retired from the APK would otherwise keep winning forever,
-        // because extractAssetFolder only ever writes and never deletes.
         removeRetiredOverlayScripts(gameDir, gameMode);
 
-        // Clear Sky keeps its own scripts in the .db archives and retires the whole
-        // overlay, except xrs_dyn_music.script which needs the surge_manager
-        // guard that a CoP/SoC mix otherwise trips on every frame.
         String[] requiredScripts = "soc".equals(gameMode)
                 ? new String[] { "class_registrator.script", "move_mgr.script",
                                  "task_manager.script", "death_manager.script", "ui_main_menu.script" }
@@ -668,21 +660,27 @@ public class OpenXRayActivity extends SDLActivity {
                 ? new String[] { "xrs_dyn_music.script", "xr_s.script" }
                 : new String[] { "_g.script", "ui_main_menu.script",
                                  "xr_s.script", "xr_logic.script" };
+
         File scriptsDir = new File(new File(gameDir, "gamedata"), "scripts");
         java.util.List<String> missing = new java.util.ArrayList<>();
+
         if (!scriptsDir.isDirectory()) {
             missing.add("gamedata/scripts (folder missing)");
         } else {
             for (String name : requiredScripts) {
                 File f = new File(scriptsDir, name);
+
                 if (!f.isFile() || f.length() == 0) {
                     missing.add("gamedata/scripts/" + name);
                 }
             }
         }
+
         File configDir = new File(new File(gameDir, "gamedata"),
                 "soc".equals(gameMode) ? "config" : "configs");
+
         File openxrayLtx = new File(configDir, "openxray.ltx");
+
         if (!openxrayLtx.isFile() || openxrayLtx.length() == 0) {
             missing.add("gamedata/" + configDir.getName() + "/openxray.ltx");
         }
@@ -690,12 +688,14 @@ public class OpenXRayActivity extends SDLActivity {
         if (!missing.isEmpty()) {
             AppLog.w("FileSystem", "Overlay scripts missing for mode '" + gameMode
                     + "': " + missing + " — re-extracting from APK assets.");
+
             try {
                 extractAssetFolder(resBase + "/gamedata", new File(gameDir, "gamedata"));
                 patchGameMode(gameDir, gameMode);
             } catch (Exception e) {
                 AppLog.e("FileSystem", "Failed to re-extract overlay: " + e.getMessage(), e);
             }
+
         } else {
             int count = scriptsDir.list() != null ? scriptsDir.list().length : 0;
             AppLog.i("FileSystem", "Overlay scripts check OK: " + count
@@ -703,56 +703,66 @@ public class OpenXRayActivity extends SDLActivity {
         }
     }
 
-    // Keeps [compatibility] game_mode in the extracted openxray.ltx matched
-    // with the launcher-selected game (soc/cs/cop).
     private void patchGameMode(File gameDir, String gameMode) {
         try {
-            // SoC: gamedata/config, Clear Sky / Call of Pripyat: gamedata/configs.
             String configName = "soc".equals(gameMode) ? "config" : "configs";
             File configDir = new File(new File(gameDir, "gamedata"), configName);
+
             if (!configDir.exists()) {
                 configDir.mkdirs();
             }
+
             File cfg = new File(configDir, "openxray.ltx");
             java.util.List<String> lines = new java.util.ArrayList<>();
+
             if (cfg.exists()) {
                 try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(cfg))) {
                     String line;
+
                     while ((line = reader.readLine()) != null) {
                         lines.add(line);
                     }
                 }
             }
+
             boolean inCompat = false;
             boolean compatFound = false;
             boolean modeSet = false;
             int compatHeaderIndex = -1;
+
             for (int i = 0; i < lines.size(); i++) {
                 String trimmed = lines.get(i).trim();
+
                 if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
                     inCompat = "[compatibility]".equalsIgnoreCase(trimmed);
+
                     if (inCompat) {
                         compatFound = true;
                         compatHeaderIndex = i;
                     }
+
                 } else if (inCompat && trimmed.startsWith("game_mode")) {
                     lines.set(i, "game_mode = " + gameMode);
                     modeSet = true;
                 }
             }
+
             if (!compatFound) {
                 lines.add("[compatibility]");
                 lines.add("game_mode = " + gameMode);
             } else if (!modeSet && compatHeaderIndex >= 0) {
                 lines.add(compatHeaderIndex + 1, "game_mode = " + gameMode);
             }
+
             try (java.io.BufferedWriter writer = new java.io.BufferedWriter(new java.io.FileWriter(cfg))) {
                 for (String l : lines) {
                     writer.write(l);
                     writer.newLine();
                 }
             }
+
             AppLog.i("FileSystem", "Patched openxray.ltx game_mode=" + gameMode);
+
         } catch (Exception e) {
             AppLog.e("FileSystem", "patchGameMode failed: " + e.getMessage(), e);
         }
@@ -767,15 +777,17 @@ public class OpenXRayActivity extends SDLActivity {
         mTouchOverlay = new TouchOverlayView(this);
 
         Intent intent = getIntent();
+
         if (intent != null) {
             float opacity = intent.getFloatExtra("extra_touch_opacity", 0.6f);
             float scale = intent.getFloatExtra("extra_touch_scale", 1.0f);
             float sens = intent.getFloatExtra("extra_look_sensitivity", 1.0f);
 
             AppLog.i("TouchControls", "Touch controls params: opacity=" + opacity + ", scale=" + scale + ", sens=" + sens);
-            // Кнопка детектора артефактов — только CoP и Clear Sky.
+
             String mode = intent.getStringExtra("extra_game_mode");
             boolean detector = "cop".equals(mode) || "cs".equals(mode);
+
             AppLog.i("TouchControls", "Detector button enabled: " + detector + " (mode=" + mode + ")");
             mTouchOverlay.setDetectorEnabled(detector);
             mTouchOverlay.setOverlayAlpha(opacity);
@@ -787,6 +799,7 @@ public class OpenXRayActivity extends SDLActivity {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         );
+
         mLayout.addView(mTouchOverlay, params);
         AppLog.i("TouchControls", "Touch overlay added to layout.");
     }
@@ -794,6 +807,7 @@ public class OpenXRayActivity extends SDLActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+
         if (requestCode == PERMISSION_REQUEST_CODE) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 AppLog.i("Permissions", "Storage permission granted by user.");
