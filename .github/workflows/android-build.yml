@@ -50,14 +50,12 @@ jobs:
       - name: Prepare Gradle
         run: chmod +x android/gradlew
 
-      
       - name: Update GameSpy Android compatibility
         run: |
           git -C Externals/GameSpy fetch origin master
           git -C Externals/GameSpy checkout FETCH_HEAD
-          
-          
-          - name: Build APK
+
+      - name: Build APK
         working-directory: android
         run: ./gradlew --no-daemon assembleRelease
 
